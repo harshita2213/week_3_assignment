@@ -26,6 +26,74 @@ This is a **full-stack application** with separate frontend and backend:
 
 The frontend communicates with the backend via HTTP API calls.
 
+## ✅ Implementation Notes
+
+What this fork adds to the starter code.
+
+### Pipeline
+
+```
+question
+   │
+   ▼
+refine query ── LLM rewrites the question into a search query (optional)
+   │
+   ├──► semantic search ── query embedding (bge-large-en-v1.5) → Qdrant, top 30
+   ├──► keyword search ─── BM25 over 11,008 chunks, in memory, top 30
+   ▼
+hybrid fusion ── 0.7 × semantic + 0.3 × BM25 on min-max normalised scores
+   │
+   ▼
+rerank ── Cohere (optional) → at most 3 chunks per paper → top k
+   │
+   ▼
+answer ── LLM, streamed token by token, inline [Paper Title] citations
+```
+
+### Files
+
+| File | What was done |
+|------|---------------|
+| `backend/retrieval_pipeline.py` | Embedder, BM25 index, semantic + keyword search, hybrid fusion, reranking, `retrieve()` |
+| `backend/rag_generate.py` | Query refinement, context formatting, source list, LLM call, streaming answer, `generate()` |
+| `backend/api_server.py` | Uses the real pipeline; streaming moved off the event loop; input limits and rate limit |
+| `backend/.env.example` | Every setting, with its default |
+| `render.yaml` | One-click backend deployment on Render |
+| `frontend/src/components/rag/AnswerSection.tsx` | Markdown styling, LaTeX rendering, citations link to the paper |
+
+### Retrieval choices
+
+| Choice | Why |
+|--------|-----|
+| Min-max normalisation before fusion | Cosine scores of a top-30 list sit in a narrow band; dividing by the maximum would let semantic results always win |
+| Reciprocal rank fusion as an option (`FUSION_METHOD=rrf`) | Uses ranks only, for comparing against weighted fusion |
+| Reference-list chunks scored at 0.5× | 18% of the chunks (1,985) are bibliographies: they match any keyword query but carry no content |
+| At most 3 chunks per paper | One long paper cannot fill every slot, so broad questions cite several papers |
+| Stopwords dropped, paper title indexed in BM25 | "What is 3D Gaussian Splatting?" matches on the three words that matter |
+| Semantic search failure falls back to keyword results | The app still answers when the embedding API or Qdrant is down |
+
+### Beyond the requirements
+
+| Addition | Detail |
+|----------|--------|
+| Rate limit | 20 requests per minute per IP (`RATE_LIMIT_PER_MINUTE`), protects the paid API key |
+| Input limits | Question ≤ 500 characters, `top_k` 1-20 |
+| Retries | Rate-limit and server errors from the model API are retried with backoff |
+| Caching | Recent query embeddings and refined queries are kept in memory |
+| Memory | 362 MB peak at start-up, about 225 MB while serving (measured in a 512 MB container, the size of a free Render instance) |
+| Clear errors | A failed model call is reported in the UI; `/health` shows a missing setting |
+| Safe rendering | Raw HTML in a generated answer is shown as text, never executed |
+
+### Quick test
+
+```bash
+cd backend
+python retrieval_pipeline.py "3D Gaussian Splatting"    # retrieval only
+python rag_generate.py "What is 3D Gaussian Splatting?" # retrieval + answer
+python api_server.py                                    # API on http://localhost:8082
+curl -N "http://localhost:8082/api/stream?query=3D%20Gaussian%20Splatting&top_k=5"
+```
+
 ## Dataset 
 Chunked dataset in json form: https://drive.google.com/drive/folders/1-NaRLrjlMMW56ATTwXB5FYV84EjTOALT
 
@@ -112,12 +180,14 @@ QDRANT_API_KEY="your-qdrant-api-key"
 
 # Model Configuration
 EMBEDDING_MODEL="baai/bge-large-en-v1.5"
-LLM_MODEL="gpt-4-turbo-preview"
+LLM_MODEL="openai/gpt-4.1-mini"
 
-# Reranker Configuration (choose one)
-RERANKER_TYPE="cohere"  
+# Reranker Configuration (optional)
+RERANKER_TYPE="cohere"
 COHERE_API_KEY="your-cohere-key"
 ```
+
+`backend/.env.example` lists every setting with its default.
 
 **Get Your API Keys:**
 - **Required**: OpenRouter: https://openrouter.ai/keys
@@ -125,8 +195,7 @@ COHERE_API_KEY="your-cohere-key"
 - **Optional**: Cohere (only if using Cohere reranker): https://dashboard.cohere.com/api-keys
 
 **Reranker Options:**
-- `cross-encoder` (default): Local model, no API key needed, ~400MB download on first use
-- `cohere`: Cloud API, requires API key, faster for large batches
+- `cohere`: Cloud API, requires `COHERE_API_KEY`; without the key the hybrid order is kept
 - `none`: Disable reranking
 
 ## 2. Running the Backend Server
@@ -184,7 +253,7 @@ Now, when you access the frontend at `http://localhost:3000`, it will make API c
 
 ## 5. Development and Testing
 
-This project includes a mock RAG implementation (`test_backend_integration.py`) that allows you to test the API integration without needing a fully functional RAG pipeline. The `api_server.py` is currently configured to use this mock.
+This project includes a mock RAG implementation (`test_backend_integration.py`) that allows you to test the API integration without needing a fully functional RAG pipeline. In this fork `api_server.py` uses the real pipeline (`rag_generate.py`).
 
 To implement the actual RAG logic, you will need to:
 
@@ -483,6 +552,8 @@ port = int(os.getenv("PORT", 8082))
 
 ### Step 3: Deploy Backend to Render
 
+**Shortcut:** this repository has a `render.yaml` blueprint. In the Render dashboard choose **"New +"** → **"Blueprint"**, pick the repository and enter `OPENROUTER_API_KEY`, `QDRANT_URL` and `QDRANT_API_KEY` when asked. The manual steps below do the same.
+
 #### a. Create New Web Service
 
 1. Go to https://dashboard.render.com
@@ -508,14 +579,12 @@ OPENROUTER_API_KEY=sk-or-v1-...
 QDRANT_URL=https://your-cluster.qdrant.io
 QDRANT_API_KEY=your-qdrant-key
 EMBEDDING_MODEL=baai/bge-large-en-v1.5
-LLM_MODEL=gpt-4-turbo-preview
+LLM_MODEL=openai/gpt-4.1-mini
 RERANKER_TYPE=cohere
 COHERE_API_KEY=your-cohere-key
 ```
 
-**Memory Optimization Tips**:
-- Use `RERANKER_TYPE=cohere` instead of `cross-encoder` to avoid downloading large models
-- If you must use local reranking, use smaller models like `cross-encoder/ms-marco-TinyBERT-L-2-v2`
+Set `RERANKER_TYPE=none` when you have no Cohere key.
 
 #### c. Deploy
 
