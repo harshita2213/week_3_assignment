@@ -65,10 +65,10 @@ export function useRAGStream(): UseRAGStreamReturn {
       setAnswer("");
       setSources([]);
       setProcessingTime(null);
-      setStatusMessage("Initializing...");
+      setStatusMessage("Connecting to the server...");
       setCurrentStep(0);
       setTotalSteps(6); // Will be updated from backend
-      setCurrentStage("initializing");
+      setCurrentStage("connecting");
 
       const params = new URLSearchParams({
         query: query,
@@ -77,12 +77,30 @@ export function useRAGStream(): UseRAGStreamReturn {
         use_reranker: useReranker.toString(),
       });
 
+      // A backend on free hosting sleeps when idle and needs up to a minute to start again.
+      const wakeTimer = setTimeout(() => {
+        setStatusMessage(
+          "Waking up the server (it sleeps when idle, this can take up to a minute)..."
+        );
+      }, 6000);
+
       try {
         const apiUrl = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8082").replace(/\/$/, "");
-        const response = await fetch(`${apiUrl}/api/stream?${params}`);
+        const response = await fetch(`${apiUrl}/api/stream?${params}`).finally(() =>
+          clearTimeout(wakeTimer)
+        );
 
         if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`);
+          let detail = `HTTP ${response.status}`;
+          try {
+            const body = await response.json();
+            if (typeof body?.detail === "string") {
+              detail = body.detail;
+            }
+          } catch {
+            // not a JSON error body; keep the status code
+          }
+          throw new Error(detail);
         }
 
         const reader = response.body?.getReader();
@@ -120,6 +138,7 @@ export function useRAGStream(): UseRAGStreamReturn {
         }
 
         setIsLoading(false);
+        setIsActive(false);
       } catch (error) {
         console.error("Stream error:", error);
         setStatusMessage(

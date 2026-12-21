@@ -2,55 +2,143 @@
 
 import { useEffect, useRef } from 'react'
 import { marked } from 'marked'
+import katex from 'katex'
 import hljs from 'highlight.js/lib/core'
 import javascript from 'highlight.js/lib/languages/javascript'
 import python from 'highlight.js/lib/languages/python'
 import bash from 'highlight.js/lib/languages/bash'
 import 'highlight.js/styles/github.min.css'
+import 'katex/dist/katex.min.css'
 
 // Register languages
 hljs.registerLanguage('javascript', javascript)
 hljs.registerLanguage('python', python)
 hljs.registerLanguage('bash', bash)
 
+interface Source {
+  title: string
+  pdf_url?: string | null
+  acm_url?: string | null
+  abstract_url?: string | null
+}
+
 interface AnswerSectionProps {
   answer: string
+  sources?: Source[]
   processingTime?: number
   isVisible: boolean
 }
 
-export function AnswerSection({ answer, processingTime, isVisible }: AnswerSectionProps) {
+interface MathItem {
+  tex: string
+  display: boolean
+}
+
+// Private-use characters mark where a formula goes back in after markdown rendering.
+const MATH_OPEN = '\uE000'
+const MATH_CLOSE = '\uE001'
+
+const escapeHtml = (text: string) =>
+  text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+
+const escapeMarkdown = (text: string) => text.replace(/([\\`*_{}[\]<>~|])/g, '\\$1')
+
+// The answer is model output built from scraped paper text, so raw HTML is
+// shown as text, images are not loaded and only web links are followed.
+const renderer = new marked.Renderer()
+renderer.html = (html: string) => escapeHtml(html)
+renderer.image = (_href: string, _title: string | null, text: string) => escapeHtml(text)
+renderer.link = (href: string, _title: string | null | undefined, text: string) => {
+  if (!/^https?:\/\//i.test(href)) return text
+  const isCitation = text.startsWith('[') && text.endsWith(']')
+  return `<a href="${encodeURI(href).replace(/%25/g, '%')}"${
+    isCitation ? ' class="citation"' : ''
+  } target="_blank" rel="noopener noreferrer">${text}</a>`
+}
+
+/** Replace LaTeX formulas with placeholders so markdown does not alter them. */
+function extractMath(text: string, store: MathItem[]): string {
+  const stash = (tex: string, display: boolean) => {
+    store.push({ tex: tex.trim(), display })
+    return `${MATH_OPEN}${store.length - 1}${MATH_CLOSE}`
+  }
+
+  return text
+    .replace(/\$\$([\s\S]+?)\$\$/g, (_match, tex: string) => stash(tex, true))
+    .replace(/\\\[([\s\S]+?)\\\]/g, (_match, tex: string) => stash(tex, true))
+    .replace(/\\\(([\s\S]+?)\\\)/g, (_match, tex: string) => stash(tex, false))
+    // $...$ with no space inside the dollars and no digit after the closing
+    // one, so that prices such as "$5 and $10" are left alone.
+    .replace(
+      /(^|[^\\$\w])\$(?!\s)([^$\n]*?[^\s\\$])\$(?![\d$])/g,
+      (_match, before: string, tex: string) => before + stash(tex, false)
+    )
+}
+
+function findSource(citation: string, sources: Source[]): Source | undefined {
+  const wanted = citation.trim().toLowerCase()
+  const exact = sources.find((s) => s.title.toLowerCase() === wanted)
+  if (exact || wanted.length < 12) return exact
+  return sources.find((s) => {
+    const title = s.title.toLowerCase()
+    return title.includes(wanted) || wanted.includes(title)
+  })
+}
+
+/** Turn [Paper Title] citations into links to the paper. */
+function linkCitations(text: string, sources: Source[]): string {
+  if (sources.length === 0) return text
+
+  return text.replace(/\[([^[\]\n]+)\](?!\()/g, (match, label: string) => {
+    const source = findSource(label, sources)
+    const url = source?.pdf_url || source?.abstract_url || source?.acm_url
+    if (!url || /[<>\s]/.test(url)) return match
+    return `[\\[${escapeMarkdown(label)}\\]](<${url}>)`
+  })
+}
+
+function renderAnswer(answer: string, sources: Source[]): string {
+  const math: MathItem[] = []
+
+  // Code spans and fenced blocks (odd indexes after the split) are left untouched.
+  const prepared = answer
+    .split(/(```[\s\S]*?```|`[^`\n]+`)/g)
+    .map((part, index) => (index % 2 === 1 ? part : linkCitations(extractMath(part, math), sources)))
+    .join('')
+
+  const html = marked.parse(prepared, { renderer, gfm: true, async: false }) as string
+
+  return html.replace(new RegExp(`${MATH_OPEN}(\\d+)${MATH_CLOSE}`, 'g'), (_match, index: string) => {
+    const item = math[Number(index)]
+    try {
+      return katex.renderToString(item.tex, { displayMode: item.display, throwOnError: false })
+    } catch {
+      return escapeHtml(item.tex)
+    }
+  })
+}
+
+export function AnswerSection({ answer, sources = [], processingTime, isVisible }: AnswerSectionProps) {
   const contentRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (contentRef.current && answer) {
-      // Render markdown (marked.parse can be sync or async depending on version)
-      const renderMarkdown = async () => {
-        try {
-          const html = await marked.parse(answer)
-          if (contentRef.current) {
-            contentRef.current.innerHTML = html as string
-            
-            // Highlight code blocks after a brief delay to ensure DOM is updated
-            setTimeout(() => {
-              if (contentRef.current) {
-                contentRef.current.querySelectorAll('pre code').forEach((block) => {
-                  hljs.highlightElement(block as HTMLElement)
-                })
-              }
-            }, 0)
-          }
-        } catch (error) {
-          console.error('Error parsing markdown:', error)
-          if (contentRef.current) {
-            contentRef.current.innerHTML = answer
-          }
-        }
-      }
-      
-      renderMarkdown()
+    const content = contentRef.current
+    if (!content || !answer) return
+
+    try {
+      content.innerHTML = renderAnswer(answer, sources)
+      content.querySelectorAll('pre code').forEach((block) => {
+        hljs.highlightElement(block as HTMLElement)
+      })
+    } catch (error) {
+      console.error('Error parsing markdown:', error)
+      content.textContent = answer
     }
-  }, [answer])
+  }, [answer, sources])
 
   if (!isVisible) return null
 
@@ -70,20 +158,8 @@ export function AnswerSection({ answer, processingTime, isVisible }: AnswerSecti
         </div>
       </div>
       <div className="px-6 md:px-8 py-6 md:py-8">
-        <div
-          ref={contentRef}
-          className="prose prose-lg max-w-none 
-            prose-headings:text-gray-900 prose-headings:font-semibold
-            prose-p:text-gray-700 prose-p:leading-relaxed
-            prose-strong:text-gray-900 prose-strong:font-semibold
-            prose-code:text-gray-900 prose-code:bg-gray-100 prose-code:px-1.5 prose-code:py-0.5 prose-code:rounded prose-code:text-sm prose-code:font-mono
-            prose-pre:bg-gray-50 prose-pre:border prose-pre:border-gray-200 prose-pre:rounded-xl prose-pre:shadow-sm
-            prose-a:text-blue-600 prose-a:no-underline hover:prose-a:underline
-            prose-ul:text-gray-700 prose-ol:text-gray-700
-            prose-li:text-gray-700"
-        />
+        <div ref={contentRef} className="prose answer-content max-w-none" />
       </div>
     </div>
   )
 }
-

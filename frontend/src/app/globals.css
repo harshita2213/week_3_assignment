@@ -255,5 +255,134 @@
     background: transparent;
     padding: 0;
   }
+
+  /* Rendered markdown of the generated answer */
+  .answer-content {
+    color: #374151;
+    font-size: 1rem;
+    line-height: 1.75;
+    overflow-wrap: anywhere;
+  }
+
+  .answer-content > :first-child {
+    margin-top: 0;
+  }
+
+  .answer-content > :last-child {
+    margin-bottom: 0;
+  }
+
+  .answer-content p,
+  .answer-content ul,
+  .answer-content ol,
+  .answer-content blockquote,
+  .answer-content pre,
+  .answer-content table {
+    margin: 0 0 1rem;
+  }
+
+  .answer-content h1,
+  .answer-content h2,
+  .answer-content h3,
+  .answer-content h4,
+  .answer-content h5,
+  .answer-content h6 {
+    color: #111827;
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: normal;
+    margin: 1.5rem 0 0.5rem;
+  }
+
+  .answer-content h1 {
+    font-size: 1.375rem;
+  }
+
+  .answer-content h2 {
+    font-size: 1.25rem;
+  }
+
+  .answer-content h3 {
+    font-size: 1.125rem;
+  }
+
+  .answer-content ul {
+    list-style: disc;
+    padding-left: 1.5rem;
+  }
+
+  .answer-content ol {
+    list-style: decimal;
+    padding-left: 1.5rem;
+  }
+
+  .answer-content li {
+    margin: 0.3rem 0;
+  }
+
+  .answer-content li > ul,
+  .answer-content li > ol {
+    margin: 0.3rem 0;
+  }
+
+  .answer-content li > p {
+    margin: 0 0 0.3rem;
+  }
+
+  .answer-content strong {
+    color: #111827;
+    font-weight: 600;
+  }
+
+  .answer-content a {
+    color: #2563eb;
+    text-decoration: none;
+  }
+
+  .answer-content a:hover {
+    text-decoration: underline;
+  }
+
+  .answer-content a.citation {
+    font-size: 0.9em;
+  }
+
+  .answer-content blockquote {
+    border-left: 3px solid #e5e7eb;
+    color: #6b7280;
+    padding-left: 1rem;
+  }
+
+  .answer-content table {
+    display: block;
+    overflow-x: auto;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+  }
+
+  .answer-content th,
+  .answer-content td {
+    border: 1px solid #e5e7eb;
+    padding: 0.4rem 0.7rem;
+    text-align: left;
+  }
+
+  .answer-content th {
+    background: #f9fafb;
+    color: #111827;
+    font-weight: 600;
+  }
+
+  .answer-content hr {
+    border-color: #e5e7eb;
+    margin: 1.5rem 0;
+  }
+
+  .answer-content .katex-display {
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 0.25rem 0;
+  }
 }
 

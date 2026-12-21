@@ -1,0 +1,34 @@
+# Render blueprint for the backend API.
+# Render dashboard -> New -> Blueprint -> pick this repository, then fill in the
+# three secret values it asks for.
+services:
+  - type: web
+    name: siggraph-rag-backend
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn api_server:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      # Secrets: entered in the Render dashboard, never stored in the repository.
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: QDRANT_URL
+        sync: false
+      - key: QDRANT_API_KEY
+        sync: false
+      - key: EMBEDDING_MODEL
+        value: baai/bge-large-en-v1.5
+      - key: LLM_MODEL
+        value: openai/gpt-4.1-mini
+      - key: REFINEMENT_MODEL
+        value: openai/gpt-4.1-nano
+      # "cohere" needs COHERE_API_KEY (add it in the dashboard); "none" keeps the hybrid order.
+      - key: RERANKER_TYPE
+        value: none
+      - key: RATE_LIMIT_PER_MINUTE
+        value: "20"
