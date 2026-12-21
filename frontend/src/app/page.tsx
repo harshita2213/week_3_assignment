@@ -68,6 +68,7 @@ export default function Home() {
           <div className="mb-6">
             <AnswerSection
               answer={answer}
+              sources={sources}
               processingTime={processingTime || undefined}
               isVisible={!!answer}
             />
